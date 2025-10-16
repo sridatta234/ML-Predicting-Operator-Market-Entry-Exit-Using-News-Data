@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Historical Stock Price Viewer with Predictions</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; text-align: center; }
+        select { padding: 10px; font-size: 16px; margin: 10px; }
+        #chartContainer { width: 80%; margin: 0 auto; }
+        #errorMessage { color: red; display: none; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <h1>Historical Stock Price Viewer with Predictions</h1>
+    <div>
+        <label for="companySelect">Select a Company: </label>
+        <select id="companySelect" onchange="updateYearsAndFetchData()">
+            <option value="">-- Select a Company --</option>
+            <option value="SMCI">SMCI</option>
+            <option value="PLTR">PLTR</option>
+            <option value="TGT">TGT</option>
+            <option value="NVDA">NVDA</option>
+            <option value="TSLA">TSLA</option>
+            <option value="ENPH">ENPH</option>
+            <option value="MRNA">MRNA</option>
+            <option value="AUR">AUR</option>
+            <option value="ENTA">ENTA</option>
+            <option value="DDD">DDD</option>
+            <option value="SFIX">SFIX</option>
+            <option value="JMIA">JMIA</option>
+            <option value="NKLA">NKLA</option>
+            <option value="BBAI">BBAI</option>
+            <option value="META">META</option>
+        </select>
+
+        <label for="yearSelect">Select a Year: </label>
+        <select id="yearSelect" onchange="fetchStockData()">
+            <option value="">-- Select a Year --</option>
+        </select>
+    </div>
+
+    <div id="errorMessage"></div>
+
+    <div id="chartContainer">
+        <canvas id="stockChart" width="800" height="400"></canvas>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        const ctx = document.getElementById('stockChart').getContext('2d');
+        let chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Stock Price ($)',
+                    data: [],
+                    borderColor: 'blue',
+                    pointBackgroundColor: [], // Array for per-point colors
+                    pointBorderColor: [],     // Array for per-point border colors
+                    pointRadius: 4,           // Make points visible
+                    pointHoverRadius: 6,      // Slightly larger on hover
+                    fill: false,
+                    tension: 0.1
+                }]
+            },
+            options: {
+                scales: {
+                    y: { beginAtZero: false, title: { display: true, text: 'Price ($)' } },
+                    x: { title: { display: true, text: 'Date' } }
+                },
+                plugins: {
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: function(context) {
+                                const signal = context.raw.signal;
+                                // Only show Buy or Sell signals, exclude Hold or undefined
+                                if (signal === 'Buy' || signal === 'Sell') {
+                                    return `Signal: ${signal}`;
+                                }
+                                return '';
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        // Function to display errors
+        function showError(message) {
+            const errorDiv = document.getElementById('errorMessage');
+            errorDiv.textContent = message;
+            errorDiv.style.display = 'block';
+        }
+
+        // Function to clear errors
+        function clearError() {
+            const errorDiv = document.getElementById('errorMessage');
+            errorDiv.textContent = '';
+            errorDiv.style.display = 'none';
+        }
+
+        // Function to check if server is reachable
+        async function checkServer() {
+            try {
+                const response = await fetch('http://localhost:5000/ping', { method: 'GET', mode: 'cors' });
+                return response.ok;
+            } catch {
+                return false;
+            }
+        }
+
+        // Function to populate year dropdown based on company data
+        async function updateYearsAndFetchData() {
+            const company = document.getElementById('companySelect').value;
+            const yearSelect = document.getElementById('yearSelect');
+            
+            // Reset year dropdown and chart
+            yearSelect.innerHTML = '<option value="">-- Select a Year --</option>';
+            chart.data.labels = [];
+            chart.data.datasets[0].data = [];
+            chart.data.datasets[0].pointBackgroundColor = [];
+            chart.data.datasets[0].pointBorderColor = [];
+            chart.update();
+            clearError();
+
+            if (!company) return;
+
+            // Check if server is reachable
+            const serverReachable = await checkServer();
+            if (!serverReachable) {
+                showError('Cannot connect to the Flask server. Please ensure it is running at http://localhost:5000.');
+                return;
+            }
+
+            try {
+                console.log(`Fetching full historical data for ${company}`);
+                const response = await fetch(`http://localhost:5000/stock/${company}`, { mode: 'cors' });
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${errorText}`);
+                }
+                const data = await response.json();
+
+                console.log('Fetched data:', data);
+
+                if (data.error) {
+                    showError(`Error from server: ${data.error}`);
+                    return;
+                }
+
+                // Extract unique years from dates
+                const years = [...new Set(data.dates.map(date => date.split('-')[0]))].sort((a, b) => a - b);
+                console.log(`Extracted years: ${years}`);
+                years.forEach(year => {
+                    const option = document.createElement('option');
+                    option.value = year;
+                    option.textContent = year;
+                    yearSelect.appendChild(option);
+                });
+
+                // Select the most recent year by default
+                if (years.length > 0) {
+                    yearSelect.value = years[years.length - 1];
+                    console.log(`Default year selected: ${yearSelect.value}`);
+                    fetchStockData();
+                } else {
+                    showError(`No historical data available for ${company}.`);
+                }
+            } catch (error) {
+                console.error('Error fetching years:', error);
+                showError(`Failed to load data for ${company}: ${error.message}. Check the Flask server and console for details.`);
+            }
+        }
+
+        // Function to fetch and display stock data for the selected year
+        async function fetchStockData() {
+            const company = document.getElementById('companySelect').value;
+            const year = document.getElementById('yearSelect').value;
+
+            if (!company || !year) {
+                chart.data.labels = [];
+                chart.data.datasets[0].data = [];
+                chart.data.datasets[0].pointBackgroundColor = [];
+                chart.data.datasets[0].pointBorderColor = [];
+                chart.update();
+                clearError();
+                return;
+            }
+
+            console.log(`Filtering data for ${company} in ${year}`);
+
+            try {
+                const response = await fetch(`http://localhost:5000/stock/${company}`, { mode: 'cors' });
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${errorText}`);
+                }
+                const data = await response.json();
+
+                console.log('Fetched data:', data);
+
+                if (data.error) {
+                    showError(`Error from server: ${data.error}`);
+                    return;
+                }
+
+                // Filter data by selected year
+                const filteredData = data.dates.reduce((acc, date, index) => {
+                    if (date.startsWith(year)) {
+                        acc.dates.push(date);
+                        acc.prices.push(data.prices[index]);
+                        acc.signals.push(data.signals[index] || '');
+                    }
+                    return acc;
+                }, { dates: [], prices: [], signals: [] });
+
+                console.log(`Filtered data for ${year}:`, filteredData);
+
+                if (filteredData.dates.length === 0) {
+                    showError(`No data available for ${company} in ${year}.`);
+                    chart.data.labels = [];
+                    chart.data.datasets[0].data = [];
+                    chart.data.datasets[0].pointBackgroundColor = [];
+                    chart.data.datasets[0].pointBorderColor = [];
+                    chart.update();
+                    return;
+                }
+
+                // Update chart with filtered data and color points
+                chart.data.labels = filteredData.dates;
+                chart.data.datasets[0].data = filteredData.prices.map((price, idx) => ({
+                    x: filteredData.dates[idx],
+                    y: price,
+                    signal: filteredData.signals[idx]
+                }));
+                // Set point colors: red for Buy/Sell, blue for others
+                chart.data.datasets[0].pointBackgroundColor = filteredData.signals.map(signal => 
+                    signal === 'Buy' || signal === 'Sell' ? 'red' : 'blue'
+                );
+                chart.data.datasets[0].pointBorderColor = filteredData.signals.map(signal => 
+                    signal === 'Buy' || signal === 'Sell' ? 'red' : 'blue'
+                );
+                chart.data.datasets[0].label = `${data.ticker} Stock Price ($) - ${year}`;
+                chart.update();
+
+                console.log('Chart updated with data:', chart.data);
+                clearError();
+            } catch (error) {
+                console.error('Fetch error:', error);
+                showError(`Failed to load data for ${year}: ${error.message}. Check the Flask server and console for details.`);
+            }
+        }
+    </script>
+</body>
+</html>
